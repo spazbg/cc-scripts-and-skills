@@ -1,0 +1,116 @@
+#!/bin/bash
+#
+# heic2jpg - Convert HEIC images to JPG preserving all metadata
+#
+# Usage:
+#   heic2jpg                    # Convert all HEIC in current dir → ./jpg/
+#   heic2jpg photo.heic         # Convert single file → ./jpg/photo.jpg
+#   heic2jpg *.HEIC             # Convert specific files → ./jpg/
+#   heic2jpg -q 80              # Custom quality (default: 92)
+#   heic2jpg -o ~/Desktop/out   # Custom output directory
+#   heic2jpg -r                 # Replace originals (output alongside, no subfolder)
+#
+# Preserves: EXIF (date, time, GPS, camera info) + file creation date
+# Requires: macOS (uses native sips)
+
+set -euo pipefail
+
+# Defaults
+QUALITY=92
+OUTPUT_DIR=""
+REPLACE_MODE=false
+FILES=()
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -q|--quality)
+            QUALITY="$2"
+            shift 2
+            ;;
+        -o|--output)
+            OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        -r|--replace)
+            REPLACE_MODE=true
+            shift
+            ;;
+        -h|--help)
+            sed -n '3,11p' "$0" | sed 's/^# \?//'
+            exit 0
+            ;;
+        *)
+            FILES+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# If no files specified, grab all HEIC in current directory
+if [[ ${#FILES[@]} -eq 0 ]]; then
+    shopt -s nullglob nocaseglob
+    FILES=(*.[Hh][Ee][Ii][Cc])
+    shopt -u nullglob nocaseglob
+fi
+
+if [[ ${#FILES[@]} -eq 0 ]]; then
+    echo "No HEIC files found."
+    exit 0
+fi
+
+# Determine output directory
+if [[ "$REPLACE_MODE" == true ]]; then
+    # In replace mode, output goes alongside originals
+    OUTPUT_DIR=""
+elif [[ -z "$OUTPUT_DIR" ]]; then
+    OUTPUT_DIR="./jpg"
+fi
+
+# Create output directory if needed
+if [[ -n "$OUTPUT_DIR" ]]; then
+    mkdir -p "$OUTPUT_DIR"
+fi
+
+TOTAL=${#FILES[@]}
+COUNT=0
+FAILED=0
+
+echo "Converting $TOTAL HEIC → JPG (quality: $QUALITY)"
+echo ""
+
+for file in "${FILES[@]}"; do
+    if [[ ! -f "$file" ]]; then
+        echo "  SKIP: $file (not found)"
+        ((FAILED++))
+        continue
+    fi
+
+    ((COUNT++))
+    name="$(basename "${file%.*}")"
+    dir="$(dirname "$file")"
+
+    if [[ -n "$OUTPUT_DIR" ]]; then
+        out="${OUTPUT_DIR}/${name}.jpg"
+    else
+        out="${dir}/${name}.jpg"
+    fi
+
+    printf "  [%d/%d] %s" "$COUNT" "$TOTAL" "$(basename "$file")"
+
+    # Convert using native macOS sips (best HEIC decoder, preserves EXIF)
+    if sips -s format jpeg -s formatOptions "$QUALITY" "$file" --out "$out" &>/dev/null; then
+        # Preserve file creation/modification dates from original
+        touch -r "$file" "$out"
+        printf " ✓\n"
+    else
+        printf " ✗ FAILED\n"
+        ((FAILED++))
+    fi
+done
+
+echo ""
+echo "Done: $((COUNT - FAILED))/$TOTAL converted"
+[[ -n "$OUTPUT_DIR" ]] && echo "Output: $OUTPUT_DIR/"
+[[ $FAILED -gt 0 ]] && echo "Failed: $FAILED" && exit 1
+exit 0
